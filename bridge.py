@@ -93,10 +93,14 @@ def trace(view: FileView) -> List[Step]:
     which is the same as :func:`open_file` gives.
     """
     _project()
-    from src.indexing.chunking import python_chunker as pc
-    from src.indexing.chunking import text_chunker as tc
     from src.indexing.corpus import SourceFile
     from src.indexing.indexer import chunk_file
+
+    try:
+        from src.indexing.chunking import python_chunker as pc
+        from src.indexing.chunking import text_chunker as tc
+    except ImportError:  # a branch without our own chunkers (chonkie)
+        pc = tc = None
 
     steps: List[Step] = []
     size = view.max_size
@@ -154,7 +158,7 @@ def trace(view: FileView) -> List[Step]:
             return kept
         return drop_blank
 
-    class TracingChunker(pc._PythonChunker):  # type: ignore[misc]
+    class TracingChunker(pc._PythonChunker if pc else object):  # type: ignore[misc]
         def split_block(self, body: Any, span: Any, owner: str) -> Any:
             where = owner or "the module"
             add(f"split_block({owner or 'module'})",
@@ -205,6 +209,13 @@ def trace(view: FileView) -> List[Step]:
         add("fits", f"The whole file fits in {size:,} characters: "
             "one chunk.", [Chunk(0, len(view.text))])
     module = pc if view.kind == CODE else tc
+    if module is None:
+        final = chunk_file(SourceFile(view.path, view.kind), view.text, size)
+        add("result", f"{len(final)} chunks from the project's chunker "
+            "(it has no steps to trace), the largest "
+            f"{max((s.size for s in final), default=0):,} characters "
+            f"(limit {size:,}). This is exactly what `index` stores.", final)
+        return steps
     patches = {"split_lines": wrap_split_lines(module),
                "pack": wrap_pack(module),
                "merge_small": wrap_merge_small(module),
